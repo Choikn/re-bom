@@ -1,10 +1,12 @@
 <#
 .SYNOPSIS
-  개발 인프라 전체 끄기/켜기/상태 (k3s EC2 + RDS). 스케줄러가 생기기 전까지 손으로 쓴다.
+  개발 k3s 끄기/켜기/상태. 개발은 사람이 켠다(스케줄러는 k3s 를 켜지 않고, 켜 둔 채 잊은 것만 끈다).
+  RDS 는 운영(EKS)과 같이 쓴다: start 는 꺼져 있으면 켜지만 stop 은 -IncludeDb 를 줄 때만 끈다.
 
 .DESCRIPTION
   status : 상태만 본다 (아무것도 바꾸지 않음)
-  stop   : EC2 추가 노드(agent) → 서버(server) → RDS 순서로 끄고, 각각 멈출 때까지 기다린다
+  stop   : EC2 추가 노드(agent) → 서버(server) 순서로 끄고, 멈출 때까지 기다린다.
+           -IncludeDb 면 RDS 도 끈다(운영 웹·DAG 도 멈춘다. 오래 쉴 때만). 보통은 스케줄러가 RDS 를 끈다
   start  : RDS 를 먼저 켜고 available 까지 기다린 뒤 서버 → 추가 노드 순서로 켠다
            (Airflow 가 메타 DB 를 찾으므로). 켠 뒤 SSM 연결이 될 때까지 기다리고 6443 포트포워딩 명령을 보여 준다
 
@@ -27,6 +29,9 @@ param(
   [string]$Region = "ap-northeast-2",
   [string]$DbInstance = "",
   [string]$AccountId = "559987919299",
+
+  # stop 때 RDS 도 끈다 (운영과 같이 쓰는 DB)
+  [switch]$IncludeDb,
 
   # 확인 질문 없이 진행
   [switch]$Yes
@@ -152,13 +157,19 @@ switch ($Action) {
 
   "stop" {
     Show-Status $db
-    Confirm-Action "EC2(추가 노드 → 서버)와 RDS 를 끕니다."
+    if ($IncludeDb) {
+      Confirm-Action "EC2(추가 노드 → 서버)와 RDS 를 끕니다. RDS 는 운영과 같이 써서 운영 웹·DAG 도 멈춥니다."
+    } else {
+      Confirm-Action "EC2(추가 노드 → 서버)를 끕니다. RDS 는 그대로 둡니다(운영 DB, 스케줄러가 끈다)."
+    }
     $nodes = Get-Nodes
     Stop-Nodes @($nodes | Where-Object { $_.Role -ne "k3s-server" }) "추가 노드"
     Stop-Nodes @($nodes | Where-Object { $_.Role -eq "k3s-server" }) "서버"
 
     $state = Get-DbState $db
-    if ($state -eq "available") {
+    if (-not $IncludeDb) {
+      Write-Host "RDS $db : $state (그대로 둠. 끄려면 -IncludeDb)"
+    } elseif ($state -eq "available") {
       Write-Host "RDS $db 끄기"
       Invoke-Aws @("rds", "stop-db-instance", "--db-instance-identifier", $db, "--query", "DBInstance.DBInstanceStatus", "--output", "text") | Out-Null
       Wait-DbState $db "stopped"

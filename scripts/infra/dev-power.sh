@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
-# 개발 인프라 전체 끄기/켜기/상태 (k3s EC2 + RDS). dev-power.ps1 과 같은 동작 (macOS·Linux·Git Bash 용).
-#   scripts/infra/dev-power.sh status|stop|start [--profile rebom] [--region ap-northeast-2] [--db rebom-dev-pg] [--yes]
-# stop : 추가 노드 → 서버 → RDS, 각각 멈출 때까지 기다린다
+# 개발 k3s 끄기/켜기/상태. dev-power.ps1 과 같은 동작 (macOS·Linux·Git Bash 용).
+#   scripts/infra/dev-power.sh status|stop|start [--profile rebom] [--region ap-northeast-2] [--db rebom-dev-pg] [--include-db] [--yes]
+# stop : 추가 노드 → 서버, 멈출 때까지 기다린다. RDS 는 운영과 같이 써서 --include-db 일 때만 끈다(보통은 스케줄러가 끈다)
 # start: RDS(available 까지) → 서버 → 추가 노드, SSM Online 까지 기다리고 6443 포트포워딩 명령을 보여 준다
 # 사람이 직접 실행한다 (AGENTS.md 5번).
 set -euo pipefail
 
 ACTION="${1:-}"; shift || true
-PROFILE=rebom; REGION=ap-northeast-2; DB=""; ACCOUNT=559987919299; YES=false
+PROFILE=rebom; REGION=ap-northeast-2; DB=""; ACCOUNT=559987919299; YES=false; INCLUDE_DB=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --profile) PROFILE="$2"; shift 2 ;;
     --region) REGION="$2"; shift 2 ;;
     --db) DB="$2"; shift 2 ;;
+    --include-db) INCLUDE_DB=true; shift ;;
     --yes|-y) YES=true; shift ;;
     *) echo "모르는 옵션: $1" >&2; exit 2 ;;
   esac
 done
-case "$ACTION" in status|stop|start) ;; *) echo "사용법: $0 status|stop|start [--profile P] [--region R] [--db ID] [--yes]" >&2; exit 2 ;; esac
+case "$ACTION" in status|stop|start) ;; *) echo "사용법: $0 status|stop|start [--profile P] [--region R] [--db ID] [--include-db] [--yes]" >&2; exit 2 ;; esac
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 A=(--profile "$PROFILE" --region "$REGION")
@@ -108,10 +109,16 @@ wait_db() { # $1 = 원하는 상태
 case "$ACTION" in
   status) status ;;
   stop)
-    status; confirm "EC2(추가 노드 → 서버)와 RDS 를 끕니다."
+    if $INCLUDE_DB; then
+      status; confirm "EC2(추가 노드 → 서버)와 RDS 를 끕니다. RDS 는 운영과 같이 써서 운영 웹·DAG 도 멈춥니다."
+    else
+      status; confirm "EC2(추가 노드 → 서버)를 끕니다. RDS 는 그대로 둡니다(운영 DB, 스케줄러가 끈다)."
+    fi
     stop_nodes agent; stop_nodes server
     s="$(db_state)"
+    $INCLUDE_DB || s="keep"
     case "$s" in
+      keep) echo "RDS $DB: 그대로 둠 (끄려면 --include-db)" ;;
       available) echo "RDS $DB 끄기"; aws_ rds stop-db-instance --db-instance-identifier "$DB" --query DBInstance.DBInstanceStatus --output text >/dev/null; wait_db stopped ;;
       stopped|stopping|없음) echo "RDS $DB: $s (건너뜀)" ;;
       *) echo "RDS $DB 가 '$s' 상태라 끄지 않았습니다." >&2 ;;

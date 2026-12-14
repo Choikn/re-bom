@@ -9,15 +9,16 @@ RDS 는 운영(EKS 검색 API·운영 DAG, DB `rebom`)과 개발(k3s, DB `rebom_
 | 구간 | 요일 | 켜기 (RDS·EKS 노드 / k3s EC2) | 끄기 시도 | 확인 실패여도 끄는 시각 |
 |---|---|---|---|---|
 | `night` (03:00 운영 수집 DAG `rescue_ingest`, EKS) | 매일 | 02:25 / 켜지 않음(`ec2_start = false`) | 04:00, 04:30 … 07:30 | 06:00 |
-| `day` (근무 시간) | 월~금 | 08:45 / 09:00 | 19:00, 19:30 … 23:30 | 23:00 |
+| `day` (근무 시간) | 월~금 | 08:45 / 켜지 않음(`ec2_start = false`) | 19:00, 19:30 … 23:30 | 23:00 |
 
+개발 k3s 는 사람이 켠다(`scripts/infra/dev-power.ps1 start`, 2026-12-11 결정). 스케줄러는 켜 둔 채 잊은 k3s 를 끄기 회차에 끈다(방어).
 주말 낮(그리고 평일 19:00 이후)에는 운영 웹도 꺼져 있다. 주말 09:20 `daily_alert` 는 돌지 않는다.
 
 | 리소스 | 내용 |
 |---|---|
 | `aws_scheduler_schedule.db_start["<구간>"]` | RDS `StartDBInstance` 를 바로 호출. EC2 보다 `db_start_lead_minutes`(15분) 먼저 |
 | `aws_scheduler_schedule.eks_start["<구간>"]` | 같은 Lambda 를 `{"action": "start_eks"}` 로 부른다. RDS 켜기와 같은 시각. 노드 그룹 desired 를 `eks_node_groups` 수로 올린다(이미 그 이상이면 그대로) |
-| `aws_scheduler_schedule.ec2_start["<구간>"]` | EC2 `StartInstances` 를 바로 호출. `ec2_start = false` 인 구간(새벽)은 없다 |
+| `aws_scheduler_schedule.ec2_start["<구간>"]` | EC2 `StartInstances` 를 바로 호출. `ec2_start = false` 인 구간은 없다(기본값은 두 구간 모두 false 라 만들어지지 않는다) |
 | `aws_scheduler_schedule.stop["<구간>"]` | 끄기 Lambda 호출. `stop` 부터 `stop_retry_minutes`(30분) 간격으로 `retry_until_hour` 시대 끝까지 |
 | `aws_lambda_function.stop` | `lambda/stop_dev.py`. 아래 순서로 판단하고 끈다 |
 | `aws_iam_role.scheduler`, `aws_iam_role.stop_lambda` | 대상 인스턴스·RDS 하나로 좁힌 권한 |
@@ -80,7 +81,7 @@ aws logs tail /aws/lambda/rebom-dev-power-stop --profile rebom --region ap-north
 | `windows` | 위 표 | 구간별 `days`(cron 요일), `start`, `stop`, `retry_until_hour`, `force_after`. `retry_until_hour` 는 다음 구간 RDS 켜기보다 충분히 앞으로 (RDS 가 멈추는 중이면 켜기가 실패한다) |
 | `schedule_enabled` | `true` | `false` 면 스케줄만 멈춘다(DISABLED) |
 | `stop_retry_minutes` | `30` | 끄기 재시도 간격 |
-| `db_start_lead_minutes` | `15` | RDS·EKS 노드를 k3s EC2 보다 먼저 켜는 시간 |
+| `db_start_lead_minutes` | `15` | RDS·EKS 노드를 구간 `start` 보다 먼저 켜는 시간 |
 | `eks_node_groups` | `{ on-demand = 1, spot = 1 }` | 켤 때 노드 그룹별 노드 수. `{}` 면 EKS 노드를 건드리지 않는다(24시간 켜 둠) |
 
 ## 알아 둘 것

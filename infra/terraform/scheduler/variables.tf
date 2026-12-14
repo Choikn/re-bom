@@ -48,8 +48,8 @@ variable "windows" {
   default = {
     # 03:00 운영 수집 DAG(rescue_ingest, 매일, EKS) 용. RDS 만 켠다: 2026-12-11 부터 운영 DAG 는 EKS 에서 돌아 k3s 는 필요 없다
     night = { days = "*", start = "02:40", stop = "04:00", retry_until_hour = 7, force_after = "06:00", ec2_start = false }
-    # 근무 시간
-    day = { days = "MON-FRI", start = "09:00", stop = "19:00", retry_until_hour = 23, force_after = "23:00" }
+    # 근무 시간: 운영(RDS·EKS 노드)만 켠다. 개발 k3s 는 사람이 dev-power start 로 켠다(2026-12-11 결정). 끄기는 켜져 있으면 끈다(방어)
+    day = { days = "MON-FRI", start = "09:00", stop = "19:00", retry_until_hour = 23, force_after = "23:00", ec2_start = false }
   }
 
   validation {
