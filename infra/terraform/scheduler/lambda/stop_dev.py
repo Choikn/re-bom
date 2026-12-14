@@ -7,9 +7,13 @@ RDS 는 운영(EKS)과 개발(k3s)이 같이 쓴다. 운영도 같은 시간표�
    - 운영: EKS(EKS_CLUSTER) API 로 스케줄러 파드에 exec 한다. 운영 DAG(03:00 수집 등)는 여기서 돈다.
    - 개발: k3s 서버가 켜져 있으면 SSM Run Command 로 k3s 안 스케줄러에 들어간다.
    확인 자체가 실패하면 force_after(이벤트, 구간마다 다름) 전에는 끄지 않고, 그 뒤에는 끈다.
-2. EC2(추가 노드 포함)를 끄고, RDS 가 available 이면 끈다. EKS 노드는 끄지 않는다.
+2. EC2(추가 노드 포함)를 끄고, EKS 노드 그룹(EKS_NODEGROUPS) desired 를 0 으로, RDS 가 available 이면 끈다.
+   RDS 가 꺼지면 운영 웹·Airflow 도 쓸 수 없으므로 EKS 노드도 같이 끈다(2026-12-14 lemin 결정).
+   이미 모두 꺼져 있으면 DAG 확인 없이 끝낸다(노드가 0 이면 EKS 확인이 늘 실패하므로).
 
-이벤트에 {"dry_run": true} 를 주면 판단만 하고 아무것도 끄지 않는다.
+이벤트
+- {"dry_run": true}: 판단만 하고 아무것도 끄지 않는다.
+- {"action": "start_eks"}: EKS 노드 그룹 desired 를 EKS_NODEGROUPS 의 수로 올린다(RDS 켜기와 같은 시각에 스케줄이 부른다).
 """
 
 import base64
@@ -40,6 +44,11 @@ AIRFLOW_DEPLOY = os.environ.get("AIRFLOW_SCHEDULER_DEPLOYMENT", "airflow-schedul
 EKS_CLUSTER = os.environ.get("EKS_CLUSTER", "")  # 비우면 운영 확인을 건너뛴다
 REGION = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION", "ap-northeast-2")
 EKS_TIMEOUT_SECONDS = 90
+# 켤 때 노드 수 "on-demand=1,spot=1". 비우면 노드 그룹을 건드리지 않는다
+EKS_NODEGROUPS = {
+    k.strip(): int(v)
+    for k, v in (p.split("=", 1) for p in os.environ.get("EKS_NODEGROUPS", "").split(",") if p.strip())
+}
 
 SSM_WAIT_SECONDS = 120
 
@@ -268,8 +277,49 @@ def _check_eks():
         return "unknown", f"eks check failed: {type(e).__name__}: {str(e)[:300]}"
 
 
+# ── 운영 EKS 노드 그룹 켜고 끄기: desired 만 바꾼다(min 0, max 는 infra/terraform/eks) ──
+
+
+def _nodegroup_desired():
+    """{노드 그룹: 지금 desired}. 노드 그룹 설정이 없으면 {}"""
+    if not (EKS_CLUSTER and EKS_NODEGROUPS):
+        return {}
+    return {
+        g: eks.describe_nodegroup(clusterName=EKS_CLUSTER, nodegroupName=g)["nodegroup"]["scalingConfig"]["desiredSize"]
+        for g in EKS_NODEGROUPS
+    }
+
+
+def _set_desired(group, n):
+    eks.update_nodegroup_config(clusterName=EKS_CLUSTER, nodegroupName=group, scalingConfig={"desiredSize": n})
+
+
+def start_eks(dry_run=False):
+    result = {"time": _now().isoformat(timespec="minutes"), "action": "start_eks", "dry_run": dry_run, "started": {}}
+    current = _nodegroup_desired()
+    if not current:
+        result["decision"] = "skip: EKS node groups not configured"
+        log.info(json.dumps(result, ensure_ascii=False))
+        return result
+    result["desired_before"] = current
+    for g, want in EKS_NODEGROUPS.items():
+        if current[g] >= want:  # 사람이 더 늘려 둔 것은 줄이지 않는다
+            continue
+        if not dry_run:
+            _set_desired(g, want)
+        result["started"][g] = want
+    if not result["started"]:
+        result["decision"] = "nothing to start"
+    else:
+        result["decision"] = ("dry-run: would start " if dry_run else "started ") + json.dumps(result["started"])
+    log.info(json.dumps(result, ensure_ascii=False))
+    return result
+
+
 def handler(event, context):
     event = event or {}
+    if event.get("action") == "start_eks":
+        return start_eks(bool(event.get("dry_run")))
     dry_run = bool(event.get("dry_run"))
     force_after = event.get("force_after") or DEFAULT_FORCE_AFTER
     now = _now()
@@ -290,6 +340,17 @@ def handler(event, context):
         log.info(json.dumps(result, ensure_ascii=False))
         return result
 
+    nodegroups = _nodegroup_desired()
+    nodes_up = [g for g, n in nodegroups.items() if n > 0]
+    result["eks_nodegroups"] = nodegroups
+    to_stop = [i for i, v in instances.items() if v["State"]["Name"] == "running"]
+    db_state = rds.describe_db_instances(DBInstanceIdentifier=DB_ID)["DBInstances"][0]["DBInstanceStatus"]
+    result["db_state"] = db_state
+    if not to_stop and not nodes_up and db_state != "available":
+        result["decision"] = "nothing to stop"
+        log.info(json.dumps(result, ensure_ascii=False))
+        return result
+
     checks = {"eks": _check_eks}  # 운영: k3s 서버가 꺼져 있어도 본다
     if server_state == "running":
         checks["k3s"] = _check_dags
@@ -305,18 +366,22 @@ def handler(event, context):
             log.warning(json.dumps(result, ensure_ascii=False))
             return result
 
-    to_stop = [i for i, v in instances.items() if v["State"]["Name"] == "running"]
-    db_state = rds.describe_db_instances(DBInstanceIdentifier=DB_ID)["DBInstances"][0]["DBInstanceStatus"]
-    result["db_state"] = db_state
-
     if dry_run:
-        result["decision"] = f"dry-run: would stop EC2 {to_stop}" + (" and RDS" if db_state == "available" else "")
+        result["decision"] = f"dry-run: would stop EC2 {to_stop}, EKS node groups {nodes_up}" + (
+            " and RDS" if db_state == "available" else ""
+        )
         log.info(json.dumps(result, ensure_ascii=False))
         return result
 
     if to_stop:
         ec2.stop_instances(InstanceIds=to_stop)
         result["stopped"] += to_stop
+    for g in nodes_up:
+        try:
+            _set_desired(g, 0)
+            result["stopped"].append(f"eks/{g}")
+        except ClientError as e:  # 노드 그룹이 업데이트 중 등. 다음 회차에 다시 본다
+            result.setdefault("eks_error", []).append(f"{g}: {e}")
     if db_state == "available":
         try:
             rds.stop_db_instance(DBInstanceIdentifier=DB_ID)

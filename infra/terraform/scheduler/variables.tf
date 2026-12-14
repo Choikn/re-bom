@@ -100,6 +100,17 @@ variable "eks_cluster_name" {
   default     = "rebom-eks"
 }
 
+variable "eks_node_groups" {
+  description = "켜기 때 EKS 노드 그룹별 노드 수(desired). 끄기 때는 모두 0. 비우면({}) 노드 그룹을 건드리지 않는다"
+  type        = map(number)
+  default     = { on-demand = 1, spot = 1 }
+
+  validation {
+    condition     = alltrue([for n in values(var.eks_node_groups) : n >= 1 && n <= 2])
+    error_message = "노드 수는 1~2 다 (infra/terraform/eks 노드 그룹 max_size 이하)."
+  }
+}
+
 variable "log_retention_days" {
   description = "끄기 Lambda 로그 보관 일수"
   type        = number

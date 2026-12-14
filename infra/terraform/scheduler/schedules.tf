@@ -71,6 +71,35 @@ resource "aws_scheduler_schedule" "ec2_start" {
   }
 }
 
+# ── EKS 노드 켜기: RDS 켜기와 같은 시각. 노드가 Ready 되기까지 3~5분, 그동안 RDS 도 켜진다 ──
+# 노드 그룹 API 는 Lambda 가 부른다(이미 켜져 있으면 줄이지 않는다).
+
+resource "aws_scheduler_schedule" "eks_start" {
+  for_each = length(var.eks_node_groups) > 0 && var.eks_cluster_name != "" ? local.win : {}
+
+  name        = "rebom-dev-${each.key}-eks-start"
+  group_name  = aws_scheduler_schedule_group.this.name
+  description = "[${each.key}] EKS 노드 그룹 켜기 ${jsonencode(var.eks_node_groups)} (RDS 켜기와 같은 시각)"
+  state       = local.schedule_state
+
+  schedule_expression          = "cron(${each.value.db_total % 60} ${floor(each.value.db_total / 60)} ? * ${each.value.days} *)"
+  schedule_expression_timezone = var.timezone
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_lambda_function.stop.arn
+    role_arn = aws_iam_role.scheduler.arn
+    input    = jsonencode({ action = "start_eks", window = each.key })
+
+    retry_policy {
+      maximum_retry_attempts = 2
+    }
+  }
+}
+
 # ── 끄기: Lambda 가 돌고 있는 DAG 을 확인한 뒤 끈다 ──
 # stop 부터 stop_retry_minutes 간격으로 retry_until_hour 시대 끝까지. 이미 꺼져 있으면 Lambda 가 아무것도 안 한다.
 
@@ -79,7 +108,7 @@ resource "aws_scheduler_schedule" "stop" {
 
   name        = "rebom-dev-${each.key}-stop"
   group_name  = aws_scheduler_schedule_group.this.name
-  description = "[${each.key}] k3s EC2·RDS 끄기 시도 (${each.value.stop}부터 ${var.stop_retry_minutes}분 간격, ${each.value.retry_until_hour}시대까지)"
+  description = "[${each.key}] k3s EC2·EKS 노드·RDS 끄기 시도 (${each.value.stop}부터 ${var.stop_retry_minutes}분 간격, ${each.value.retry_until_hour}시대까지)"
   state       = local.schedule_state
 
   schedule_expression = format(

@@ -174,7 +174,7 @@ CloudFront 는 전환 단계(T4)에서 origin 을 k3s EC2 → 내부 NLB 로 바
 > **2026-12-11 변경 (lemin): 운영도 개발처럼 지금 스케줄러 시간표로 켜고 끈다.** 아래 'RDS 24시간'·'개발 수동 운영'은 하지 않는다.
 > - RDS(운영 `rebom` + 개발 `rebom_dev`)는 지금처럼 스케줄러가 켜고 끈다(새벽 02:25~04:00 이후, 평일 08:45~19:00 이후). 꺼진 동안 공개 웹은 DB 오류
 > - 끄기 Lambda 는 EKS 운영 Airflow 의 DAG 를 먼저 센다(`infra/common-power-eks-guard`): EKS API exec, access entry 그룹 `rebom:power-guard` + `infra/k8s/power-guard` Role. 그다음 k3s
-> - EKS 노드는 끄지 않는다(아래 노드 그룹 0↔N 은 아직 안 함)
+> - **2026-12-14 변경 (lemin): EKS 노드 그룹도 같은 시간표로 0↔N.** RDS 가 꺼지면 웹·Airflow 도 못 쓰는데 노드만 켜 두면 Airflow 파드가 메타 DB 를 못 찾아 재시작을 반복했다(주말 사이 수백 회). 켜기는 RDS 와 같은 시각(02:25, 평일 08:45), 끄기는 끄기 Lambda 가 RDS 와 함께(`infra/common-power-eks-nodes`). 아래 '온디맨드 노드는 늘 1대 이상'은 하지 않는다
 
 - `infra/terraform/scheduler`: EKS 노드 그룹 `desired_size` 0↔N (`eks:UpdateNodegroupConfig`). 실행 중 DAG 확인은 SSM 대신 EKS API 로.
 - **RDS 는 24시간 켜 둔다** (6절 답). 스케줄러의 RDS 시작·중지를 뺀다. db.t4g.micro 상시 약 $15/월.
