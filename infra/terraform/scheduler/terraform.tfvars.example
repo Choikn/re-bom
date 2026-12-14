@@ -2,9 +2,10 @@
 account_id = "559987919299"
 profile    = "rebom"
 
-# 기본 구간 (Asia/Seoul): 매일 02:40~04:00 (03:00 운영 수집 DAG, RDS 만 켬), 평일 09:00~19:00. 바꿀 때만 적는다
+# 기본 구간 (Asia/Seoul): 매일 02:40~04:00 (03:00 운영 수집 DAG), 평일 09:00~19:00. RDS·EKS 노드는 start 15분 전에 켠다.
+# 개발 k3s EC2 는 두 구간 모두 켜지 않는다(ec2_start = false, 사람이 dev-power start). 바꿀 때만 적는다
 # windows = {
 #   night = { days = "*", start = "02:40", stop = "04:00", retry_until_hour = 7, force_after = "06:00", ec2_start = false }
-#   day   = { days = "MON-FRI", start = "09:00", stop = "19:00", retry_until_hour = 23, force_after = "23:00" }
+#   day   = { days = "MON-FRI", start = "09:00", stop = "19:00", retry_until_hour = 23, force_after = "23:00", ec2_start = false }
 # }
 # schedule_enabled = false  # 잠깐 스케줄을 멈출 때
