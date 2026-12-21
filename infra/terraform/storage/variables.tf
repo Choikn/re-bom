@@ -26,3 +26,9 @@ variable "images_cdn_distribution_arn" {
   type        = string
   default     = ""
 }
+
+variable "teardown" {
+  description = "철거 모드. true 로 apply 하면 destroy 를 막는 보호를 푼다 (scripts/teardown/teardown.ps1). 평소에는 false"
+  type        = bool
+  default     = false
+}
