@@ -104,6 +104,13 @@ data "aws_iam_policy_document" "stop_lambda" {
     resources = ["arn:aws:eks:${var.region}:${var.account_id}:cluster/${var.eks_cluster_name}"]
   }
 
+  # 운영 EKS 노드 그룹 desired 0↔N (켜기·끄기 모두 이 Lambda 가 한다)
+  statement {
+    sid       = "EksNodegroupScale"
+    actions   = ["eks:DescribeNodegroup", "eks:UpdateNodegroupConfig"]
+    resources = ["arn:aws:eks:${var.region}:${var.account_id}:nodegroup/${var.eks_cluster_name}/*/*"]
+  }
+
   # 서버에서 DAG 확인 명령 한 번 돌리기 (AWS-RunShellScript, 서버 인스턴스만)
   statement {
     sid     = "RunDagCheck"

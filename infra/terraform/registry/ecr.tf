@@ -5,7 +5,7 @@ resource "aws_ecr_repository" "this" {
 
   name                 = each.value
   image_tag_mutability = "MUTABLE"
-  force_delete         = false
+  force_delete         = var.teardown # true 면 destroy 가 이미지가 남은 저장소도 지운다
 
   image_scanning_configuration {
     scan_on_push = true # 올릴 때마다 기본 취약점 검사(무료)

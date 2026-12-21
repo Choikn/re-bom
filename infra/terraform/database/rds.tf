@@ -51,14 +51,14 @@ resource "aws_db_instance" "this" {
   backup_window            = "19:30-20:00"         # 04:30-05:00 KST
   maintenance_window       = "sun:20:30-sun:21:00" # 월 05:30-06:00 KST
   copy_tags_to_snapshot    = true
-  delete_automated_backups = false
+  delete_automated_backups = var.teardown
 
   auto_minor_version_upgrade  = true
   allow_major_version_upgrade = false
   apply_immediately           = var.apply_immediately
 
-  deletion_protection       = true
-  skip_final_snapshot       = false
+  deletion_protection       = !var.teardown
+  skip_final_snapshot       = var.teardown # 철거 때는 최종 스냅샷을 남기지 않는다(로컬 pg_dump 로 백업, scripts/teardown)
   final_snapshot_identifier = "${var.identifier}-final"
 
   # 유료 모니터링은 끈다 (기본 CloudWatch 지표만)

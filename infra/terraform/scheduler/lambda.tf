@@ -11,7 +11,7 @@ resource "aws_cloudwatch_log_group" "stop" {
 
 resource "aws_lambda_function" "stop" {
   function_name = "rebom-dev-power-stop"
-  description   = "돌고 있는 Airflow DAG(EKS 운영, k3s 개발) 확인 후 k3s EC2·RDS 끄기"
+  description   = "돌고 있는 Airflow DAG(EKS 운영, k3s 개발) 확인 후 k3s EC2·EKS 노드·RDS 끄기, EKS 노드 켜기"
   role          = aws_iam_role.stop_lambda.arn
 
   runtime          = "python3.13"
@@ -31,6 +31,7 @@ resource "aws_lambda_function" "stop" {
       AIRFLOW_NAMESPACE            = var.airflow_namespace
       AIRFLOW_SCHEDULER_DEPLOYMENT = var.airflow_scheduler_deployment
       EKS_CLUSTER                  = var.eks_cluster_name
+      EKS_NODEGROUPS               = join(",", [for g, n in var.eks_node_groups : "${g}=${n}"])
     }
   }
 

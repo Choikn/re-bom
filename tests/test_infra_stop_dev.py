@@ -264,3 +264,136 @@ def test_dry_run_changes_nothing(monkeypatch, mod):
     r = mod.handler({"dry_run": True}, None)
     assert r["decision"].startswith("dry-run")
     assert ec2.stopped == [] and not rds.stopped
+
+
+class FakeEks:
+    def __init__(self, desired):
+        self.desired = dict(desired)
+        self.updates = []
+
+    def describe_nodegroup(self, clusterName, nodegroupName):
+        return {
+            "nodegroup": {"scalingConfig": {"desiredSize": self.desired[nodegroupName]}}
+        }
+
+    def update_nodegroup_config(self, clusterName, nodegroupName, scalingConfig):
+        self.updates.append((nodegroupName, scalingConfig["desiredSize"]))
+        self.desired[nodegroupName] = scalingConfig["desiredSize"]
+
+
+def _with_eks(monkeypatch, mod, desired):
+    fake = FakeEks(desired)
+    monkeypatch.setattr(mod, "EKS_CLUSTER", "rebom-eks")
+    monkeypatch.setattr(mod, "EKS_NODEGROUPS", {"on-demand": 1, "spot": 1})
+    monkeypatch.setattr(mod, "eks", fake)
+    return fake
+
+
+def test_nodegroups_env_parsing(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
+    monkeypatch.setenv("SERVER_INSTANCE_ID", "i-server")
+    monkeypatch.setenv("INSTANCE_IDS", "i-server")
+    monkeypatch.setenv("DB_IDENTIFIER", "rebom-dev-pg")
+    monkeypatch.setenv("EKS_NODEGROUPS", "on-demand=1, spot=2")
+    spec = importlib.util.spec_from_file_location("stop_dev_env", LAMBDA_PATH)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    assert m.EKS_NODEGROUPS == {"on-demand": 1, "spot": 2}
+
+
+def test_idle_stops_eks_nodes_with_rds(monkeypatch, mod):
+    _, rds = _setup(
+        monkeypatch,
+        mod,
+        now=dt.datetime(2026, 12, 14, 4, 0, tzinfo=KST),
+        states={"i-server": "stopped", "i-agent": "stopped"},
+    )
+    fake = _with_eks(monkeypatch, mod, {"on-demand": 1, "spot": 1})
+    r = mod.handler({"window": "night", "force_after": "06:00"}, None)
+    assert r["decision"] == "stopped"
+    assert sorted(fake.updates) == [("on-demand", 0), ("spot", 0)]
+    assert rds.stopped
+
+
+def test_running_prod_dag_keeps_eks_nodes(monkeypatch, mod):
+    _setup(
+        monkeypatch,
+        mod,
+        now=dt.datetime(2026, 12, 14, 4, 0, tzinfo=KST),
+        states={"i-server": "stopped", "i-agent": "stopped"},
+        eks=("busy", "eks running/queued dag runs = 1"),
+    )
+    fake = _with_eks(monkeypatch, mod, {"on-demand": 1, "spot": 1})
+    assert (
+        mod.handler({"force_after": "06:00"}, None)["decision"]
+        == "skip: DAG running (eks)"
+    )
+    assert fake.updates == []
+
+
+def test_all_off_returns_without_dag_check(monkeypatch, mod):
+    def boom():
+        raise AssertionError("should not check")
+
+    _setup(
+        monkeypatch,
+        mod,
+        now=dt.datetime(2026, 12, 14, 4, 30, tzinfo=KST),
+        states={"i-server": "stopped", "i-agent": "stopped"},
+        db="stopping",
+    )
+    monkeypatch.setattr(mod, "_check_eks", boom)
+    fake = _with_eks(monkeypatch, mod, {"on-demand": 0, "spot": 0})
+    assert mod.handler({"force_after": "06:00"}, None)["decision"] == "nothing to stop"
+    assert fake.updates == []
+
+
+def test_nodes_left_up_are_stopped_even_if_rds_already_off(monkeypatch, mod):
+    _setup(
+        monkeypatch,
+        mod,
+        now=dt.datetime(2026, 12, 14, 6, 0, tzinfo=KST),
+        states={"i-server": "stopped", "i-agent": "stopped"},
+        db="stopped",
+        eks=("unknown", "no running scheduler pod"),
+    )
+    fake = _with_eks(monkeypatch, mod, {"on-demand": 1, "spot": 0})
+    r = mod.handler({"force_after": "06:00"}, None)
+    assert r["decision"] == "stopped" and fake.updates == [("on-demand", 0)]
+
+
+def test_dry_run_keeps_eks_nodes(monkeypatch, mod):
+    _setup(monkeypatch, mod, now=dt.datetime(2026, 12, 14, 19, 0, tzinfo=KST))
+    fake = _with_eks(monkeypatch, mod, {"on-demand": 1, "spot": 1})
+    r = mod.handler({"dry_run": True}, None)
+    assert "on-demand" in r["decision"] and fake.updates == []
+
+
+def test_start_eks_scales_up_only_what_is_below(monkeypatch, mod):
+    monkeypatch.setattr(
+        mod, "_now", lambda: dt.datetime(2026, 12, 14, 8, 45, tzinfo=KST)
+    )
+    fake = _with_eks(monkeypatch, mod, {"on-demand": 0, "spot": 2})
+    r = mod.handler({"action": "start_eks"}, None)
+    assert fake.updates == [("on-demand", 1)]
+    assert r["started"] == {"on-demand": 1}
+
+
+def test_start_eks_dry_run_and_noop(monkeypatch, mod):
+    monkeypatch.setattr(
+        mod, "_now", lambda: dt.datetime(2026, 12, 14, 8, 45, tzinfo=KST)
+    )
+    fake = _with_eks(monkeypatch, mod, {"on-demand": 0, "spot": 0})
+    assert mod.handler({"action": "start_eks", "dry_run": True}, None)[
+        "decision"
+    ].startswith("dry-run")
+    assert fake.updates == []
+    fake.desired = {"on-demand": 1, "spot": 1}
+    assert mod.handler({"action": "start_eks"}, None)["decision"] == "nothing to start"
+
+
+def test_start_eks_without_config_does_nothing(monkeypatch, mod):
+    monkeypatch.setattr(
+        mod, "_now", lambda: dt.datetime(2026, 12, 14, 8, 45, tzinfo=KST)
+    )
+    assert mod.handler({"action": "start_eks"}, None)["decision"].startswith("skip")

@@ -13,7 +13,7 @@ resource "aws_s3_bucket" "this" {
   for_each = local.buckets
 
   bucket        = each.value
-  force_destroy = false
+  force_destroy = var.teardown # true 면 destroy 가 모든 객체·이전 버전까지 지운다
 
   tags = {
     Name = each.value
