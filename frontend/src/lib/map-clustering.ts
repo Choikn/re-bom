@@ -9,6 +9,7 @@ export function clusterMarkers(
   markers: MapMarker[],
   zoom: number,
   enabled: boolean,
+  avoidOverlap = false,
 ): MarkerGroup[] {
   if (!enabled) {
     return markers.map(marker => ({ marker, members: [marker] }))
@@ -42,7 +43,7 @@ export function clusterMarkers(
     else groups.push([marker])
   }
 
-  return groups.map(members => {
+  const toGroup = (members: MapMarker[]): MarkerGroup => {
     if (members.length === 1) {
       return { marker: members[0], members }
     }
@@ -63,5 +64,41 @@ export function clusterMarkers(
         tooltip: `보호소 ${members.length}곳 · ${count}마리`,
       },
     }
-  })
+  }
+
+  const result = groups.map(toGroup)
+
+  if (!avoidOverlap) return result
+
+  const padding = 8
+  let merged = true
+
+  while (merged) {
+    merged = false
+
+    outer:
+    for (let i = 0; i < result.length; i++) {
+      for (let j = i + 1; j < result.length; j++) {
+        const a = result[i].marker
+        const b = result[j].marker
+        const pa = project(a)
+        const pb = project(b)
+
+        const distance = Math.hypot(pa.x - pb.x, pa.y - pb.y)
+        const minimum = a.radius + b.radius + padding
+
+        if (distance < minimum) {
+          result[i] = toGroup([
+            ...result[i].members,
+            ...result[j].members,
+          ])
+          result.splice(j, 1)
+          merged = true
+          break outer
+        }
+      }
+    }
+  }
+
+  return result
 }

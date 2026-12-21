@@ -28,7 +28,7 @@ type Focus = { lat: number; lng: number; zoom?: number } | null
 
 /** 지도 엔진: 카카오 · Leaflet 이 같은 일을 하도록 */
 type Engine = {
-  setMarkers(markers: MapMarker[], selectedId: string | null | undefined, onSelect: (id: string, memberIds?: string[]) => void, cluster?: boolean): void
+  setMarkers(markers: MapMarker[], selectedId: string | null | undefined, onSelect: (id: string, memberIds?: string[]) => void, cluster?: boolean, shelterStyle?: boolean): void
   setMe(me: Point | null): void
   setSearchPoint(point: Point | null): void
   focus(f: Focus): void
@@ -172,7 +172,7 @@ function kakaoEngine(k: KakaoNs, box: HTMLElement, onMapClick: (p: Point) => voi
   let searchOverlay: KakaoOverlay | null = null
   let last: Focus = null
   return {
-    setMarkers(markers, selectedId, onSelect, cluster = false) {
+    setMarkers(markers, selectedId, onSelect, cluster = false, shelterStyle = cluster) {
       if (redrawKakao) {
         m.event.removeListener(map, 'zoom_changed', redrawKakao)
       }
@@ -182,7 +182,7 @@ function kakaoEngine(k: KakaoNs, box: HTMLElement, onMapClick: (p: Point) => voi
 
         const zoom = 19.5 - map.getLevel()
 
-        overlays = clusterMarkers(markers, zoom, cluster).map(group => {
+        overlays = clusterMarkers(markers, zoom, cluster, !shelterStyle).map(group => {
           const mk = group.marker
           const active = group.members.some(item => item.id === selectedId)
 
@@ -201,7 +201,7 @@ function kakaoEngine(k: KakaoNs, box: HTMLElement, onMapClick: (p: Point) => voi
 
           const o = new m.CustomOverlay({
             position: new m.LatLng(mk.lat, mk.lng),
-            content: markerElement(mk, active, selectMarker, cluster),
+            content: markerElement(mk, active, selectMarker, shelterStyle),
             xAnchor: 0.5,
             yAnchor: 0.5,
             zIndex: active ? 10 : 1,
@@ -325,13 +325,13 @@ async function leafletEngine(box: HTMLElement, onMapClick: (p: Point) => void, s
   const searchLayer = L.layerGroup().addTo(map)
   const icon = (el: HTMLElement, mk?: MapMarker) => L.divIcon({ className: '', html: el, iconSize: mk && !mk.pill ? [mk.radius * 2, mk.radius * 2] : [0, 0], iconAnchor: mk && !mk.pill ? [mk.radius, mk.radius] : [0, 0] })
   return {
-    setMarkers(markers, selectedId, onSelect, cluster = false) {
+    setMarkers(markers, selectedId, onSelect, cluster = false, shelterStyle = cluster) {
       if (redrawMarkers) map.off('zoomend', redrawMarkers)
 
       redrawMarkers = () => {
         layer.clearLayers()
 
-        for (const group of clusterMarkers(markers, map.getZoom(), cluster)) {
+        for (const group of clusterMarkers(markers, map.getZoom(), cluster, !shelterStyle)) {
           const mk = group.marker
           const active = group.members.some(m => m.id === selectedId)
 
@@ -348,7 +348,7 @@ async function leafletEngine(box: HTMLElement, onMapClick: (p: Point) => void, s
           }
 
           L.marker([mk.lat, mk.lng], {
-            icon: icon(markerElement(mk, active, selectMarker, cluster), mk),
+            icon: icon(markerElement(mk, active, selectMarker, shelterStyle), mk),
             keyboard: false,
             zIndexOffset: active ? 1000 : mk.radius,
           }).addTo(layer)
@@ -414,12 +414,13 @@ async function leafletEngine(box: HTMLElement, onMapClick: (p: Point) => void, s
   }
 }
 
-export function KoreaMap({ markers, selectedId, onSelect, onMapClick, cluster = false, focus, resetVersion = 0, me = null, searchPoint = null, height = 520, label }: {
+export function KoreaMap({ markers, selectedId, onSelect, onMapClick, cluster = false, shelterStyle = cluster, focus, resetVersion = 0, me = null, searchPoint = null, height = 520, label }: {
   markers: MapMarker[]
   selectedId?: string | null
   onSelect?: (id: string, memberIds?: string[]) => void
   onMapClick?: (p: Point) => void
   cluster?: boolean
+  shelterStyle?: boolean
   /** 이 위치로 이동 (null 이면 전국) */
   focus?: Focus
   resetVersion?: number
@@ -444,7 +445,7 @@ export function KoreaMap({ markers, selectedId, onSelect, onMapClick, cluster = 
     ;(async () => {
       const k = await loadKakao()
       if (cancelled || !box.current) return
-      made = k ? kakaoEngine(k, box.current, p => mapClick.current?.(p)) : await leafletEngine(box.current, p => mapClick.current?.(p), cluster)
+      made = k ? kakaoEngine(k, box.current, p => mapClick.current?.(p)) : await leafletEngine(box.current, p => mapClick.current?.(p), shelterStyle)
       if (cancelled) { made.destroy(); return }
       setProvider(k ? 'kakao' : 'osm')
       setEngine(made)
@@ -452,7 +453,7 @@ export function KoreaMap({ markers, selectedId, onSelect, onMapClick, cluster = 
     return () => { cancelled = true; made?.destroy() }
   }, [])
 
-  useEffect(() => { engine?.setMarkers(markers, selectedId, (id, memberIds) => select.current?.(id, memberIds), cluster) }, [engine, markers, selectedId, cluster])
+  useEffect(() => { engine?.setMarkers(markers, selectedId, (id, memberIds) => select.current?.(id, memberIds), cluster, shelterStyle) }, [engine, markers, selectedId, cluster, shelterStyle])
   useEffect(() => { engine?.setMe(me) }, [engine, me])
   useEffect(() => { engine?.setSearchPoint(searchPoint) }, [engine, searchPoint])
   useEffect(() => { engine?.focus(focus ?? null) }, [engine, focus, resetVersion])

@@ -67,6 +67,7 @@ export function SearchPlaceMap({ onOpen, compact = false }: { onOpen: (a: Animal
   const [locating, setLocating] = useState<'idle' | 'busy' | 'denied'>('idle')
   const [focus, setFocus] = useState<Focus>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [clusterSelection, setClusterSelection] = useState<{ key: string; ids: string[] } | null>(null)
   const [picked, setPicked] = useState<Picked | null>(null)
 
   useEffect(() => {
@@ -101,6 +102,10 @@ export function SearchPlaceMap({ onOpen, compact = false }: { onOpen: (a: Animal
   const base = me ?? DEFAULT_BASE
   const ordered = useMemo(() => [...places].sort((a, b) => distanceKm(base, a) - distanceKm(base, b)), [places, base])
   const selected = places.find(p => p.id === selectedId) ?? null
+  const clusterPlaces = clusterSelection?.key === paramsKey
+    ? ordered.filter(p => clusterSelection.ids.includes(p.id))
+    : []
+  const visiblePlaces = clusterPlaces.length ? clusterPlaces : ordered
   const countOf = (p: Place<PlaceCount>) => p.items.reduce((n, i) => n + i.count, 0)
   const nameOf = (p: Place<PlaceCount>) => {
     const byCount = [...p.items].sort((a, b) => b.count - a.count)
@@ -129,7 +134,13 @@ export function SearchPlaceMap({ onOpen, compact = false }: { onOpen: (a: Animal
   }, [selected, listAnimals, pickKey])
   const shown = fromListShown ?? (picked?.key === pickKey ? picked : null)
 
-  function choose(id: string | null) {
+  function choose(id: string | null, memberIds?: string[]) {
+    if (memberIds && memberIds.length > 1) {
+      setSelectedId(null)
+      setClusterSelection({ key: paramsKey, ids: memberIds })
+      return
+    }
+    setClusterSelection(null)
     setSelectedId(id)
     const p = places.find(x => x.id === id)
     if (p) setFocus({ lat: p.lat, lng: p.lng, zoom: 12 })
@@ -139,7 +150,7 @@ export function SearchPlaceMap({ onOpen, compact = false }: { onOpen: (a: Animal
     setLocating('busy')
     try {
       const here = await readMyLocation()
-      setMe(here); setSelectedId(null); setFocus({ lat: here.lat, lng: here.lng, zoom: NEAR_ZOOM }); setLocating('idle')
+      setMe(here); setSelectedId(null); setClusterSelection(null); setFocus({ lat: here.lat, lng: here.lng, zoom: NEAR_ZOOM }); setLocating('idle')
     } catch { setLocating('denied') }
   }
 
@@ -151,7 +162,7 @@ export function SearchPlaceMap({ onOpen, compact = false }: { onOpen: (a: Animal
     </div>
     {locating === 'denied' && <p className="locate-status">위치를 가져오지 못했어요. 브라우저의 위치 권한을 확인해 주세요. 지금은 {DEFAULT_BASE.label} 기준이에요.</p>}
     <div className="place-map-layout">
-      <KoreaMap label="검색 결과 보호소 지도" markers={markers} selectedId={selectedId} onSelect={choose} me={me} focus={focus} height={compact ? 320 : 520} />
+      <KoreaMap label="검색 결과 보호소 지도" markers={markers} cluster={true} shelterStyle={false} selectedId={selectedId} onSelect={choose} me={me} focus={focus} height={compact ? 320 : 520} />
       <aside className="place-map-aside">
         {counts?.error && !loading
           ? <><h3>지도를 불러오지 못했어요</h3><p>{counts.error}</p></>
@@ -174,7 +185,9 @@ export function SearchPlaceMap({ onOpen, compact = false }: { onOpen: (a: Animal
               <p>{baseLabel}에서 가까운 보호소 순이에요. 점이나 보호소를 누르면 친구들을 볼 수 있어요. 방문 전 보호소에 꼭 확인해 주세요.</p>
               {loading && <p className="place-map-note">불러오는 중…</p>}
               {!loading && shelterStatus === 'ready' && total === 0 && <p className="place-map-note">조건에 맞는 친구가 없어요.</p>}
-              {ordered.map(p => <button className="place-row" key={p.id} onClick={() => choose(p.id)}><span><strong>{nameOf(p)}</strong><small>{infoOf(p)?.sido} {infoOf(p)?.sigungu} · {distanceLabel(distanceKm(base, p))}</small></span><b>{countOf(p)}마리</b><Icon name="arrow" size={15} /></button>)}
+              {clusterPlaces.length > 0 && <button type="button" className="back-link" onClick={() => setClusterSelection(null)}><Icon name="arrow" size={14} />전체 보호소 보기</button>}
+              {clusterPlaces.length > 0 && <p className="place-map-note">선택한 지역의 보호소를 표시합니다.</p>}
+              {visiblePlaces.map(p => <button className="place-row" key={p.id} onClick={() => choose(p.id)}><span><strong>{nameOf(p)}</strong><small>{infoOf(p)?.sido} {infoOf(p)?.sigungu} · {distanceLabel(distanceKm(base, p))}</small></span><b>{countOf(p)}마리</b><Icon name="arrow" size={15} /></button>)}
               {shelterStatus === 'loading' && <p className="place-map-note">{"\ubcf4\ud638\uc13c\ud130 \uc704\uce58\ub97c \ubd88\ub7ec\uc624\ub294 \uc911..."}</p>}
               {shelterStatus === 'error' && <p className="place-map-note">{"\ubcf4\ud638\uc13c\ud130 \uc704\uce58\ub97c \ubd88\ub7ec\uc624\uc9c0 \ubabb\ud588\uc5b4\uc694."}</p>}
               {shelterStatus === 'ready' && lost > 0 && <p className="place-map-note">위치를 모르는 보호소의 {lost}마리는 목록으로 보기에서 볼 수 있어요.</p>}
